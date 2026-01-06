@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>O Silêncio das Estantes</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.158.0/three.min.js"></script>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { margin: 0; background: #000; color: white; font-family: 'Courier New', monospace; overflow: hidden; touch-action: none; }
+        canvas { display: block; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; justify-content: space-between; align-items: center; padding: 20px; box-sizing: border-box; background: rgba(0,0,0,0.8); z-index: 10; }
+        .panel { background: rgba(20, 20, 20, 0.9); border: 2px solid #444; padding: 15px; width: 220px; text-align: center; }
+        h1 { position: absolute; top: 5%; left: 50%; transform: translateX(-50%); color: #8b0000; text-align: center; width: 100%; }
+        button { background: #8b0000; color: white; border: none; padding: 12px; margin: 5px 0; cursor: pointer; width: 100%; font-weight: bold; }
+        .hidden { display: none !important; }
+        
+        /* Botão de Visão */
+        #view-btn { position: absolute; top: 20px; right: 20px; padding: 15px; background: rgba(0,0,0,0.6); border: 1px solid white; color: white; display: none; z-index: 20; }
+        #controls-hint { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); display: none; color: #777; }
+    </style>
+</head>
+<body>
+
+    <h1 id="game-title">O SILÊNCIO DAS ESTANTES</h1>
+    <button id="view-btn" onclick="toggleVision()">MUDAR VISÃO (3ª/1ª)</button>
+    <div id="controls-hint">SEGURE PARA ANDAR</div>
+
+    <div id="ui-layer">
+        <div class="panel">
+            <h3>VOCÊ</h3>
+            <div id="my-id-label" style="font-size: 24px; color: red;">YU</div>
+            <div style="display:flex; gap:5px;">
+                <button onclick="mudarID(-1)"> < </button>
+                <button onclick="mudarID(1)"> > </button>
+            </div>
+        </div>
+
+        <div style="width: 200px;">
+            <button onclick="iniciarJogo()" style="font-size: 1.2rem;">JOGAR</button>
+        </div>
+
+        <div class="panel">
+            <h3>AMIGO</h3>
+            <input type="text" id="friend-id-input" placeholder="ID (AU, TU...)">
+            <button onclick="conectarAmigo()">CONECTAR MULTIPLAYER</button>
+        </div>
+    </div>
+
+    <script>
+        const IDS = ["YU", "AU", "TU", "PU"];
+        const CORES = { "YU": 0xff0000, "AU": 0x00ff00, "TU": 0x0000ff, "PU": 0xffff00 };
+        let meuId = "YU";
+        let jogoIniciado = false;
+        let movendo = false;
+        let primeiraPessoa = false;
+        let socket;
+
+        // --- CENA ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x020202);
+        scene.fog = new THREE.Fog(0x020202, 1, 15);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // --- CHÃO COM TEXTURA ---
+        const textureLoader = new THREE.TextureLoader();
+        // Usando uma textura de grade que parece piso de madeira escura
+        const floorTex = textureLoader.load('https://threejs.org/examples/textures/grid.png');
+        floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
+        floorTex.repeat.set(20, 20);
+        
+        const floor = new THREE.Mesh(
+            new THREE.PlaneGeometry(100, 100),
+            new THREE.MeshPhongMaterial({ map: floorTex, color: 0x221105 })
+        );
+        floor.rotation.x = -Math.PI / 2;
+        scene.add(floor);
+
+        const light = new THREE.PointLight(0xffffff, 1.5, 12);
+        scene.add(light);
+        scene.add(new THREE.AmbientLight(0xffffff, 0.1));
+
+        // --- PLAYER ---
+        const playerGeo = new THREE.CapsuleGeometry(0.4, 0.8, 4, 8);
+        const meuPlayer = new THREE.Mesh(playerGeo, new THREE.MeshPhongMaterial({ color: CORES[meuId] }));
+        meuPlayer.position.y = 0.9;
+        scene.add(meuPlayer);
+
+        let amigos = {};
+
+        // --- LOGICA ---
+        function mudarID(dir) {
+            let idx = IDS.indexOf(meuId);
+            idx = (idx + dir + IDS.length) % IDS.length;
+            meuId = IDS[idx];
+            document.getElementById('my-id-label').innerText = meuId;
+            document.getElementById('my-id-label').style.color = "#" + CORES[meuId].toString(16);
+            meuPlayer.material.color.setHex(CORES[meuId]);
+        }
+
+        function toggleVision() {
+            primeiraPessoa = !primeiraPessoa;
+        }
+
+        function conectarAmigo() {
+            // Aqui você deve colocar a URL do seu servidor Render/Railway depois
+            socket = io("https://seu-servidor-multiplayer.onrender.com"); 
+            alert("Tentando conectar ao servidor...");
+            
+            socket.on("posicao", (dados) => {
+                if(dados.id !== meuId) {
+                    if(!amigos[dados.id]) {
+                        amigos[dados.id] = new THREE.Mesh(playerGeo, new THREE.MeshPhongMaterial({ color: CORES[dados.id] }));
+                        scene.add(amigos[dados.id]);
+                    }
+                    amigos[dados.id].position.set(dados.x, 0.9, dados.z);
+                }
+            });
+        }
+
+        function iniciarJogo() {
+            jogoIniciado = true;
+            document.getElementById('ui-layer').classList.add('hidden');
+            document.getElementById('view-btn').style.display = 'block';
+            document.getElementById('controls-hint').style.display = 'block';
+            document.getElementById('game-title').classList.add('hidden');
+        }
+
+        window.addEventListener('touchstart', () => { if(jogoIniciado) movendo = true; });
+        window.addEventListener('touchend', () => { movendo = false; });
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (jogoIniciado) {
+                if (movendo) {
+                    meuPlayer.translateZ(0.08);
+                    if(socket) socket.emit("mover", { id: meuId, x: meuPlayer.position.x, z: meuPlayer.position.z });
+                }
+
+                if (primeiraPessoa) {
+                    camera.position.copy(meuPlayer.position);
+                    camera.position.y = 1.2; 
+                    camera.rotation.copy(meuPlayer.rotation);
+                } else {
+                    const relativeCameraOffset = new THREE.Vector3(0, 2.5, -4);
+                    const cameraOffset = relativeCameraOffset.applyMatrix4(meuPlayer.matrixWorld);
+                    camera.position.lerp(cameraOffset, 0.1);
+                    camera.lookAt(meuPlayer.position);
+                }
+                light.position.copy(meuPlayer.position).y += 1;
+            } else {
+                meuPlayer.rotation.y += 0.01;
+            }
+
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
